@@ -217,7 +217,7 @@ class KataBumpRenew:
         return True
 
     def _handle_turnstile(self, context=""):
-        """Cloudflare Turnstile — 先等自动通过，不行再点击，失败则刷新重试"""
+        """Cloudflare Turnstile — 每轮只点一次，点完多等一会儿，避免连点把验证打断"""
         try:
             try:
                 self.page.locator('.cf-turnstile').first.wait_for(state='attached', timeout=15000)
@@ -225,21 +225,29 @@ class KataBumpRenew:
                 if self._turnstile_token_len() <= 20:
                     logger.warning(f"⚠️ {self.masked} [{context}] 未找到 Turnstile 容器")
 
-            for rnd in range(3):
-                clicks = 0
-                for tick in range(20):
-                    tl = self._turnstile_token_len()
-                    if tl > 20:
+            rounds = 5
+            for rnd in range(rounds):
+                # 先等它自己通过
+                for _ in range(4):
+                    if self._turnstile_token_len() > 20:
                         logger.info(f"✅ {self.masked} [{context}] Turnstile 通过!")
                         sleep_ms(1500 + random.random() * 1000)
                         return True
-                    if tick >= 4 and clicks < 3 and (tick - 4) % 4 == 0:
-                        if self._click_turnstile():
-                            clicks += 1
-                            logger.info(f"🖱️ {self.masked} [{context}] Turnstile 点击 (第 {clicks} 次)")
                     sleep_ms(1000)
-                if rnd < 2:
-                    logger.warning(f"⚠️ {self.masked} [{context}] Turnstile 未通过，刷新页面重试 ({rnd + 1}/2)")
+
+                if self._click_turnstile():
+                    logger.info(f"🖱️ {self.masked} [{context}] Turnstile 点击 (第 1 次，本轮只点一次)")
+
+                # 点完后等待，期间不再点击
+                for _ in range(12):
+                    if self._turnstile_token_len() > 20:
+                        logger.info(f"✅ {self.masked} [{context}] Turnstile 通过!")
+                        sleep_ms(1500 + random.random() * 1000)
+                        return True
+                    sleep_ms(1000)
+
+                if rnd < rounds - 1:
+                    logger.warning(f"⚠️ {self.masked} [{context}] Turnstile 未通过，刷新页面重试 ({rnd + 1}/{rounds - 1})")
                     self.page.reload(wait_until='domcontentloaded')
                     sleep_ms(4000 + random.random() * 2000)
                     self._human_type("input#email", self.user)
@@ -411,7 +419,7 @@ class KataBumpRenew:
             logger.warning(f"⚠️ 截图失败: {str(e)[:100]}")
 
     def run(self):
-        max_retries = 3
+        max_retries = 4
         last_error = ""
         for attempt in range(max_retries):
             try:
