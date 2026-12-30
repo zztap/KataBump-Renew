@@ -28,10 +28,10 @@ from datetime import datetime, timezone, timedelta
 import requests
 
 try:
-    from camoufox.sync_api import Camoufox
+    from camoucat.sync_api import Camoucat as Camoufox
 except Exception:
     try:
-        from camoucat.sync_api import Camoucat as Camoufox
+        from camoufox.sync_api import Camoufox
     except Exception as _e:
         Camoufox = None
         _CAMOUFOX_IMPORT_ERR = _e
@@ -77,10 +77,22 @@ class BrowserSession:
         if Camoufox is None:
             err = globals().get('_CAMOUFOX_IMPORT_ERR', '')
             raise Exception(f"Camoufox 未安装: {err}")
-        kwargs = {'headless': HEADLESS}
+        kwargs = {
+            'headless': HEADLESS,
+            'os': 'linux',
+            'canvas_noise': False,
+            'humanize': True,
+            'window': (1280, 800),
+        }
         if PROXY_SERVER:
             kwargs['proxy'] = {'server': PROXY_SERVER}
-        self.cm = Camoufox(**kwargs)
+        try:
+            self.cm = Camoufox(**kwargs)
+        except TypeError as e:
+            logger.warning(f"⚠️ Camoufox 参数回退: {e}")
+            for k in ('canvas_noise', 'window'):
+                kwargs.pop(k, None)
+            self.cm = Camoufox(**kwargs)
         self.browser = self.cm.__enter__()
         if hasattr(self.browser, 'new_context'):
             self.context = self.browser.new_context()
@@ -195,12 +207,15 @@ class KataBumpRenew:
         try:
             fl = self.page.locator('iframe[src*="challenges.cloudflare.com"]')
             if fl.count():
+                fl.first.scroll_into_view_if_needed(timeout=3000)
                 box = fl.first.bounding_box(timeout=3000)
         except Exception:
             box = None
         if not box:
             try:
-                box = self.page.locator('.cf-turnstile').first.bounding_box(timeout=3000)
+                el = self.page.locator('.cf-turnstile').first
+                el.scroll_into_view_if_needed(timeout=3000)
+                box = el.bounding_box(timeout=3000)
             except Exception:
                 box = None
         if not box:
@@ -410,7 +425,10 @@ class KataBumpRenew:
             return False, f"❌ {self.masked}\n验证结果异常: {str(e)[:100]}"
 
     def _save_failure_screenshot(self):
-        self.screenshot_path = f"error-{self.user.split('@')[0]}.png"
+        import hashlib
+        h = hashlib.sha1(self.user.encode('utf-8')).hexdigest()[:6]
+        safe = re.sub(r'[^a-zA-Z0-9._-]+', '_', self.masked.replace('@', '_')).strip('_') or 'account'
+        self.screenshot_path = f"error-{safe}-{h}.png"
         try:
             if self.session and self.session.alive() and self.page:
                 self.page.screenshot(path=self.screenshot_path, full_page=False)

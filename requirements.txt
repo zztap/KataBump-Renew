@@ -1,2 +1,2 @@
-camoufox[geoip]
+camoucat[geoip]
 requests
